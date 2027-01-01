@@ -131,6 +131,36 @@ class TestDeepseekV41BCGMultimodal(CustomTestCase):
                 )
             torch.testing.assert_close(actual, expected)
 
+    def test_engram_kv_stream_safe_skips_shared_workspace_mxfp8_backends(self):
+        from sglang.srt.layers.quantization.fp8 import Fp8Config, Fp8LinearMethod
+
+        for backend, expect_safe in (
+            (dsv4.Mxfp8DenseGemmBackend.FLASHINFER_CUTLASS, False),
+            (dsv4.Mxfp8DenseGemmBackend.FLASHINFER_TRTLLM, False),
+            (dsv4.Mxfp8DenseGemmBackend.FLASHINFER_CUTEDSL, True),
+            (None, True),
+        ):
+            with self.subTest(backend=backend):
+                if backend is None:
+                    qm = None
+                else:
+                    qm = Fp8LinearMethod(
+                        Fp8Config(is_checkpoint_fp8_serialized=True, use_mxfp8=True)
+                    )
+                    qm.mxfp8_dense_backend = backend
+                layers = [
+                    SimpleNamespace(engram=None),
+                    SimpleNamespace(
+                        engram=SimpleNamespace(
+                            wkv=SimpleNamespace(quant_method=qm),
+                        )
+                    ),
+                ]
+                self.assertEqual(
+                    dsv4._engram_kv_stream_safe(layers, 0, 2),
+                    expect_safe,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

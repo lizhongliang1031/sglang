@@ -4205,6 +4205,22 @@ DeepseekV4DecoderLayer = (
 )
 
 
+def _engram_kv_stream_safe(layers, start_layer: int, end_layer: int) -> bool:
+    """False when an Engram wkv projection uses a FlashInfer MXFP8 GEMM whose
+    shared mutable workspace cannot overlap across streams (flashinfer#7675)."""
+    for i in range(start_layer, end_layer):
+        engram = layers[i].engram
+        if engram is None:
+            continue
+        qm = engram.wkv.quant_method
+        if isinstance(qm, Fp8LinearMethod) and qm.mxfp8_dense_backend in (
+            Mxfp8DenseGemmBackend.FLASHINFER_CUTLASS,
+            Mxfp8DenseGemmBackend.FLASHINFER_TRTLLM,
+        ):
+            return False
+    return True
+
+
 class DeepseekV4Model(nn.Module):
     fall_back_to_pt_during_load = False
     # Class-level defaults for instances built without running __init__.
@@ -4324,6 +4340,7 @@ class DeepseekV4Model(nn.Module):
             if _is_cuda
             and self.engram_layout is not None
             and envs.SGLANG_OPT_USE_MULTI_STREAM_OVERLAP.get()
+            and _engram_kv_stream_safe(self.layers, self.start_layer, self.end_layer)
             else None
         )
 
